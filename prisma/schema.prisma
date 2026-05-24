@@ -1,0 +1,337 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Users - Autentikasi dan role management
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  password          String
+  name              String
+  phone             String?   @unique
+  role              String    @default("member") // member, admin_bumdes, super_admin
+  bumdesId          String?
+  organization      Organization? @relation(fields: [bumdesId], references: [id])
+  isActive          Boolean   @default(true)
+  lastLogin         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  member            Member?
+  loginAttempts     LoginAttempt[]
+  auditLogs         AuditLog[]
+  passwordHistory   PasswordHistory[]
+  sessions          Session[]
+
+  @@index([email])
+  @@index([bumdesId])
+}
+
+// Members - Profile anggota dengan poin
+model Member {
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bumdesId          String
+  organization      Organization @relation(fields: [bumdesId], references: [id], onDelete: Cascade)
+  
+  // Profile
+  address           String
+  village           String?
+  rtRw              String?
+  bankAccount       String?
+  bankName          String?
+  
+  // Points
+  totalPoints       Int       @default(0)
+  spentPoints       Int       @default(0)
+  availablePoints   Int       @default(0)
+  
+  // Status
+  verificationStatus String @default("pending") // pending, verified, rejected
+  isSuspended       Boolean   @default(false)
+  suspendedReason   String?
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  deposits          WasteDeposit[]
+  pointTransactions PointsTransaction[]
+  rewardClaims      RewardClaim[]
+
+  @@index([bumdesId])
+  @@index([userId])
+}
+
+// Organizations - Multi-BUMDES support
+model Organization {
+  id                String    @id @default(cuid())
+  name              String    @unique
+  address           String
+  contactPerson     String
+  email             String    @unique
+  phone             String
+  bankAccount       String?
+  bankName          String?
+  
+  pointsPerKg       Float     @default(10.0)
+  exchangeRate      Float     @default(0.5) // poin ke rupiah (100 poin = Rp 50k)
+  minimumClaimAmount Int      @default(100) // minimum poin untuk klaim
+  
+  logo              String?
+  isActive          Boolean   @default(true)
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  users             User[]
+  members           Member[]
+  deposits          WasteDeposit[]
+  settings          SystemSettings?
+  auditLogs         AuditLog[]
+
+  @@index([name])
+}
+
+// Waste Deposits - Setiap setor sampah
+model WasteDeposit {
+  id                String    @id @default(cuid())
+  memberId          String
+  member            Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  bumdesId          String
+  organization      Organization @relation(fields: [bumdesId], references: [id], onDelete: Cascade)
+  
+  // Deposit details
+  weight            Float     // kg
+  category          String    @default("mixed")
+  depositDate       DateTime  @default(now())
+  photo             String?
+  notes             String?
+  
+  // Verification
+  status            String    @default("pending") // pending, verified, rejected
+  verifiedBy        String?
+  verifiedAt        DateTime?
+  
+  // Points
+  pointsAwarded     Int       @default(0)
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  pointTransactions PointsTransaction[]
+
+  @@index([memberId])
+  @@index([bumdesId])
+  @@index([status])
+  @@index([depositDate])
+}
+
+// Waste Categories - Kategori sampah organik
+model WasteCategory {
+  id                String    @id @default(cuid())
+  name              String    @unique
+  description       String?
+  pointMultiplier   Float     @default(1.0)
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+// Points Transactions - Audit trail poin
+model PointsTransaction {
+  id                String    @id @default(cuid())
+  memberId          String
+  member            Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  
+  depositId         String?
+  deposit           WasteDeposit? @relation(fields: [depositId], references: [id], onDelete: SetNull)
+  
+  // Transaction
+  type              String    // earned, spent, adjustment, bonus, penalty
+  amount            Int
+  reason            String
+  status            String    @default("completed") // pending, completed, failed
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  auditLogs         AuditLog[]
+
+  @@index([memberId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+// Reward Claims - Pengajuan pencairan poin ke rupiah
+model RewardClaim {
+  id                String    @id @default(cuid())
+  memberId          String
+  member            Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  
+  // Claim details
+  pointsRequested   Int
+  rupiah            Float
+  claimDate         DateTime  @default(now())
+  
+  // Status
+  status            String    @default("pending") // pending, approved, rejected, paid
+  approvedBy        String?
+  approvedAt        DateTime?
+  paidAt            DateTime?
+  
+  // Bank details
+  bankAccount       String?
+  bankName          String?
+  
+  rejectionReason   String?
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  auditLogs         AuditLog[]
+
+  @@index([memberId])
+  @@index([status])
+  @@index([claimDate])
+}
+
+// System Settings - Konfigurasi per BUMDES
+model SystemSettings {
+  id                String    @id @default(cuid())
+  bumdesId          String    @unique
+  organization      Organization @relation(fields: [bumdesId], references: [id], onDelete: Cascade)
+  
+  pointsPerKg       Float     @default(10.0)
+  exchangeRate      Float     @default(0.5)
+  minimumClaimAmount Int      @default(100)
+  
+  sessionTimeout    Int       @default(1800) // seconds
+  passwordMinLength Int       @default(12)
+  passwordHistory   Int       @default(5)
+  passwordExpire    Int       @default(90) // days
+  
+  twoFARequired     Boolean   @default(false)
+  emailVerification Boolean   @default(false)
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([bumdesId])
+}
+
+// Audit Logs - Comprehensive audit trail
+model AuditLog {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bumdesId          String
+  organization      Organization @relation(fields: [bumdesId], references: [id], onDelete: Cascade)
+  
+  action            String    // create, read, update, delete
+  resource          String    // user, member, deposit, reward, settings
+  resourceId        String?
+  
+  pointsTransaction PointsTransaction? @relation(fields: [pointsTransactionId], references: [id], onDelete: SetNull)
+  pointsTransactionId String?
+  
+  rewardClaim       RewardClaim? @relation(fields: [rewardClaimId], references: [id], onDelete: SetNull)
+  rewardClaimId     String?
+  
+  ipAddress         String?
+  userAgent         String?
+  changes           String? // JSON string of what changed
+  status            String    @default("success") // success, failed
+  errorMessage      String?
+  
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+  @@index([bumdesId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// Sessions - Session tracking
+model Session {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  token             String    @unique
+  expiresAt         DateTime
+  lastActivity      DateTime  @default(now())
+  ipAddress         String?
+  userAgent         String?
+  
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// Login Attempts - Track login failures
+model LoginAttempt {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  email             String
+  ipAddress         String
+  userAgent         String?
+  success           Boolean
+  failureReason     String?
+  
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+  @@index([email])
+  @@index([createdAt])
+}
+
+// Password History - Track password changes
+model PasswordHistory {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  passwordHash      String
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Bulk Import Jobs - Track import operations
+model BulkImportJob {
+  id                String    @id @default(cuid())
+  bumdesId          String
+  type              String    // deposits, members, points
+  status            String    @default("pending") // pending, processing, completed, failed
+  
+  totalRows         Int
+  successCount      Int       @default(0)
+  failureCount      Int       @default(0)
+  
+  errors            String? // JSON string of errors
+  startedAt         DateTime?
+  completedAt       DateTime?
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([bumdesId])
+  @@index([status])
+}
